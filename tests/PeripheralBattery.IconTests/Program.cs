@@ -33,6 +33,14 @@ Check(SettingsForm.MergeEdits(new AppSettings(), new AppSettings { PopupAutoDism
     "saving an edited popup timeout applies the selected value");
 Check(SettingsForm.MergeEdits(new AppSettings(), new AppSettings(), new AppSettings { PopupAutoDismiss = true }).PopupAutoDismiss,
     "saving an unrelated setting preserves the latest popup timeout");
+Check(JsonSerializer.Deserialize<AppSettings>("{\"PopupAutoDismiss\":true}", Json.Options)!.PopupAutoDismissMilliseconds == 2000,
+    "existing enabled timeout remains two seconds");
+var shortPopup = new AppSettings { PopupAutoDismissMilliseconds = 500 };
+Check(JsonSerializer.Deserialize<AppSettings>(JsonSerializer.Serialize(shortPopup, Json.Options), Json.Options)!.PopupAutoDismissMilliseconds == 500,
+    "fractional timeout survives settings serialization");
+Check(SettingsForm.MergeEdits(new(), shortPopup, new AppSettings { PopupAutoDismissMilliseconds = 800 }).PopupAutoDismissMilliseconds == 500 &&
+    SettingsForm.MergeEdits(new(), new(), shortPopup).PopupAutoDismissMilliseconds == 500,
+    "edited timeout wins; unrelated edits preserve the latest timeout");
 var paletteSettings = new AppSettings { ColorTheme = TrayColorTheme.Purple };
 Check(JsonSerializer.Deserialize<AppSettings>(JsonSerializer.Serialize(paletteSettings, Json.Options), Json.Options)!.ColorTheme == TrayColorTheme.Purple,
     "palette survives settings serialization");
@@ -178,6 +186,13 @@ var settingsThread = new Thread(() =>
         Check(!notifications.Checked, "settings UI reflects disabled low battery reminders");
         var autoDismiss = (CheckBox)form.Controls.Find("PopupAutoDismiss", true).Single();
         Check(autoDismiss.Checked, "settings UI reflects enabled popup timeout");
+        var delay = (NumericUpDown)form.Controls.Find("PopupAutoDismissSeconds", true).Single();
+        Check(delay.Value == 2m && delay.Enabled && delay.DecimalPlaces == 1, "settings shows editable seconds");
+        delay.Text = 0.5m.ToString();
+        Check(delay.Value == 0.5m, "settings input accepts typed fractional seconds");
+        autoDismiss.Checked = false;
+        Check(!delay.Enabled, "turning off auto-dismiss disables its time field");
+        autoDismiss.Checked = true;
         // Render offscreen. Do not Show(), run the app, or change the installed tray.
         // A never-shown Form omits invisible children in DrawToBitmap. Render its
         // detached layout instead, with the same font and client dimensions.
@@ -189,7 +204,8 @@ var settingsThread = new Thread(() =>
         Check(layout.ClientRectangle.Contains(order.Bounds), "device order selector fits in the settings layout");
         Check(layout.ClientRectangle.Contains(colors.Bounds), "palette selector fits in the settings layout");
         Check(layout.ClientRectangle.Contains(notifications.Bounds), "low battery reminder fits in the settings layout");
-        Check(layout.ClientRectangle.Contains(autoDismiss.Bounds), "popup timeout fits in the settings layout");
+        Check(layout.ClientRectangle.Contains(autoDismiss.Parent!.Bounds) && autoDismiss.Parent.ClientRectangle.Contains(delay.Bounds),
+            "popup timeout controls fit in the settings layout");
         Check(layout.ClientRectangle.Contains(((Control)form.AcceptButton!).Bounds), "save button fits in the settings layout");
         using var image = new Bitmap(layout.Width, layout.Height);
         layout.DrawToBitmap(image, layout.ClientRectangle);

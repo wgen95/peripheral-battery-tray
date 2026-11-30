@@ -35,8 +35,8 @@ inline std::string physicalReceiver(std::string key) {
 inline unsigned trayRetryMilliseconds(unsigned failures) {
     return std::min(30000u, 1000u << std::min(failures, 5u));
 }
-inline bool popupTimedOut(bool enabled, std::uint64_t shownAt, std::uint64_t now) {
-    return enabled && now - shownAt >= 2000;
+inline bool popupTimedOut(bool enabled, int milliseconds, std::uint64_t shownAt, std::uint64_t now) {
+    return enabled && now - shownAt >= static_cast<std::uint64_t>(std::clamp(milliseconds, 100, 60000));
 }
 struct KeyboardPolling {
     static constexpr unsigned debounceMs = 250;

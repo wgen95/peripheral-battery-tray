@@ -1,5 +1,5 @@
 #ifndef AppVersion
-  #define AppVersion "2.1.5"
+  #define AppVersion "2.1.8"
 #endif
 #define AppName "无线外设电量"
 

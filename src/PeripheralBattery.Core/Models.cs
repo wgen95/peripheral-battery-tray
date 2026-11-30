@@ -37,10 +37,19 @@ public sealed record Snapshot(DateTimeOffset CapturedAt, List<HidDevice> Devices
 public enum TrayColorTheme { Monochrome, Teal, Blue, Green, Purple, Orange }
 public sealed class AppSettings
 {
+    public const int MinPopupAutoDismissMilliseconds = 100;
+    public const int MaxPopupAutoDismissMilliseconds = 60000;
+    private int popupAutoDismissMilliseconds = 2000;
+
     public int PollSeconds { get; set; } = 60;
     public int LowThreshold { get; set; } = 20;
     public bool HoverPanel { get; set; } = true;
     public bool PopupAutoDismiss { get; set; }
+    public int PopupAutoDismissMilliseconds
+    {
+        get => popupAutoDismissMilliseconds;
+        set => popupAutoDismissMilliseconds = Math.Clamp(value, MinPopupAutoDismissMilliseconds, MaxPopupAutoDismissMilliseconds);
+    }
     public bool LowBatteryNotifications { get; set; } = true;
     public bool KeyboardOuterRing { get; set; } = true;
     public TrayColorTheme ColorTheme { get; set; } = TrayColorTheme.Monochrome;

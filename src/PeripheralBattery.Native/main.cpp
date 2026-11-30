@@ -383,7 +383,8 @@ static void watchPopup() {
     const bool inside = overIcon || PtInRect(&bounds, pointer) != FALSE;
     const auto now = GetTickCount64();
     const bool autoDismiss = settings.at("PopupAutoDismiss").flag(false);
-    if (Policy::popupTimedOut(autoDismiss, popupShownAt, now)) dismissPopup(overIcon);
+    const int duration = settings.at("PopupAutoDismissMilliseconds").integer(2000);
+    if (Policy::popupTimedOut(autoDismiss, duration, popupShownAt, now)) dismissPopup(overIcon);
     else if (GetAsyncKeyState(VK_ESCAPE) < 0 || (!inside && GetAsyncKeyState(VK_LBUTTON) < 0)) dismissPopup();
     else if (autoDismiss || pinned || inside) outsideSince = 0;
     else if (!outsideSince) outsideSince = now;
@@ -656,10 +657,14 @@ static int selfTest(const std::wstring& path) {
     check(!activity.observe(61199, 60000));
     check(activity.observe(61200, 60000));
     check(activity.take(66200) == 0); // Do not query after delayed worker / idle.
-    check(!Policy::popupTimedOut(false, 1000, 10000));
-    check(!Policy::popupTimedOut(true, 1000, 2999));
-    check(Policy::popupTimedOut(true, 1000, 3000));
-    check(!Policy::popupTimedOut(true, 3100, 3200));
+    check(!Policy::popupTimedOut(false, 500, 1000, 10000));
+    check(!Policy::popupTimedOut(true, 2000, 1000, 2999));
+    check(Policy::popupTimedOut(true, 2000, 1000, 3000));
+    check(!Policy::popupTimedOut(true, 500, 1000, 1499));
+    check(Policy::popupTimedOut(true, 500, 1000, 1500));
+    check(!Policy::popupTimedOut(true, 500, 3100, 3200));
+    check(!Policy::popupTimedOut(true, -1, 1000, 1099));
+    check(Policy::popupTimedOut(true, 61000, 1000, 61000));
     for (unsigned failures : {0u, 1u, 2u, 5u, 100u}) check(Policy::trayRetryMilliseconds(failures) >= 1000 && Policy::trayRetryMilliseconds(failures) <= 30000);
     Policy::LowBatteryEpisode low;
     check(!low.observe(80, false, 20, true)); check(low.observe(20, false, 20, true)); low.acknowledge();

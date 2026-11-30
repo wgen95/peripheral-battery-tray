@@ -35,11 +35,11 @@ internal sealed class DiagnosticsForm : Form
     internal void UpdateSnapshot(Snapshot value, Dictionary<string, Reading> validHistory)
     {
         snapshot = value; history = new(validHistory);
-        summary.Text = $"{value.Mouse.Name}   {value.Mouse.Display}       {value.Keyboard.Name}   {value.Keyboard.Display}\n接收器在线不代表无线设备在线；历史值仅供诊断，不作为当前电量。";
+        summary.Text = $"{value.Mouse.Name}   {value.Mouse.Display}       {value.Keyboard.Name}   {value.Keyboard.Display}\n设备列表仅显示 A950 和 S75 的接收器接口。";
         timestamp.Text = $"最近扫描 {value.CapturedAt:HH:mm:ss}";
         var selected = (devices.SelectedItem as HidDevice)?.Path;
         devices.BeginUpdate(); devices.Items.Clear();
-        foreach (var d in value.Devices.OrderByDescending(d => d.Vid is 0x260D or 0x0C45).ThenBy(d => d.Id).ThenBy(d => d.UsagePage)) devices.Items.Add(d);
+        foreach (var d in value.Devices.OrderBy(d => d.Id).ThenBy(d => d.UsagePage)) devices.Items.Add(d);
         devices.EndUpdate();
         if (devices.Items.Count > 0) devices.SelectedIndex = Math.Max(0, devices.Items.Cast<HidDevice>().ToList().FindIndex(d => d.Path == selected));
         else details.Text = BuildText();
@@ -68,7 +68,7 @@ internal sealed class DiagnosticsForm : Form
         if (devices.SelectedItem is HidDevice d)
         {
             b.AppendLine("──────────────── 所选 HID 接口 ────────────────");
-            b.AppendLine($"名称: {d.Product}\n类别: {d.Category}\n制造商: {d.Manufacturer}\nVID:PID: {d.Id}\nbcdDevice: {d.Version:X4}\nUsage: {d.UsagePage:X4}:{d.Usage:X4}");
+            b.AppendLine($"名称: {d.Product}\n类别: {d.Category}\nWindows 登记厂商: {d.Manufacturer}\nVID:PID: {d.Id}\nbcdDevice: {d.Version:X4}\nUsage: {d.UsagePage:X4}:{d.Usage:X4}");
             b.AppendLine($"输入 / 输出 / Feature 字节数: {d.InputLength} / {d.OutputLength} / {d.FeatureLength}");
             b.AppendLine("HID 路径: " + d.Path); b.AppendLine("实例: " + d.InstanceId); b.AppendLine("USB 父接口: " + d.ReceiverKey);
             b.AppendLine("连接: 本次枚举存在（仅接口在线）");

@@ -64,11 +64,11 @@ public sealed class DareuA950Provider : IBatteryProvider
     public async Task<Reading> ReadAsync(List<HidDevice> devices, string? selectedReceiver, CancellationToken ct)
     {
         const string method = "A950 / Compx HID · 04 查询 + 校验和";
-        var all = devices.Where(d => d.Vid == 0x260D && (d.Pid == 0x1074 || d.Pid == 0x1084)).ToList();
+        var all = devices.Where(d => d.Vid == 0x260D && d.Pid == 0x1074).ToList();
         var commands = all.Where(d => d.UsagePage == 0xFF02 && d.Usage == 2 && d.FeatureLength == 17 &&
-            (selectedReceiver != null ? d.ReceiverKey == selectedReceiver : d.Pid == 0x1074)).ToList();
+            (selectedReceiver == null || d.ReceiverKey == selectedReceiver)).ToList();
         if (commands.Count == 0) return Reading.Empty("A950", "鼠标", all.Count == 0 || selectedReceiver != null ? BatteryState.Disconnected : BatteryState.Unsupported,
-            "未找到选定的 A950 查询接口。1084 需在设置中显式选择，不能只凭通用产品名推断型号。");
+            "未找到选定的 A950（260D:1074）查询接口。");
         if (commands.Count > 1) return Reading.Empty("A950", "鼠标", BatteryState.Unknown, "发现多个候选接收器，请在设置中选择目标。");
         var command = commands[0];
         var replies = all.Where(d => d.ReceiverKey == command.ReceiverKey && d.UsagePage == 0xFF01 && d.Usage == 0 && d.InputLength == 17).ToList();

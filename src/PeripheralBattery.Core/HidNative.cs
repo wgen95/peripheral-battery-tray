@@ -11,6 +11,8 @@ internal static class Native
     { public int Size; public Guid ClassGuid; public int Flags; public UIntPtr Reserved; }
     [StructLayout(LayoutKind.Sequential)] internal struct DeviceInfo
     { public int Size; public Guid ClassGuid; public uint DevInst; public UIntPtr Reserved; }
+    [StructLayout(LayoutKind.Sequential)] internal readonly struct DevicePropertyKey(Guid format, uint id)
+    { public readonly Guid Format = format; public readonly uint Id = id; }
     [StructLayout(LayoutKind.Sequential)] internal struct Attributes
     { public int Size; public ushort Vid, Pid, Version; }
     [StructLayout(LayoutKind.Sequential)] internal struct Caps
@@ -31,10 +33,11 @@ internal static class Native
     [DllImport("setupapi.dll")] [return: MarshalAs(UnmanagedType.Bool)] internal static extern bool SetupDiDestroyDeviceInfoList(IntPtr set);
     [DllImport("cfgmgr32.dll")] internal static extern uint CM_Get_Parent(out uint parent, uint child, uint flags);
     [DllImport("cfgmgr32.dll", CharSet = CharSet.Unicode)] internal static extern uint CM_Get_Device_IDW(uint dev, StringBuilder buffer, int size, uint flags);
+    [DllImport("cfgmgr32.dll", ExactSpelling = true)]
+    internal static extern uint CM_Get_DevNode_PropertyW(uint dev, in DevicePropertyKey key, out uint type,
+        [Out] byte[] buffer, ref uint size, uint flags);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] internal static extern SafeFileHandle CreateFileW(string path, uint access, uint share, IntPtr security, uint creation, uint flags, IntPtr template);
     [DllImport("hid.dll", SetLastError = true)] [return: MarshalAs(UnmanagedType.U1)] internal static extern bool HidD_GetAttributes(SafeFileHandle h, ref Attributes attributes);
-    [DllImport("hid.dll", SetLastError = true)] [return: MarshalAs(UnmanagedType.U1)] internal static extern bool HidD_GetProductString(SafeFileHandle h, byte[] value, int bytes);
-    [DllImport("hid.dll", SetLastError = true)] [return: MarshalAs(UnmanagedType.U1)] internal static extern bool HidD_GetManufacturerString(SafeFileHandle h, byte[] value, int bytes);
     [DllImport("hid.dll", SetLastError = true)] [return: MarshalAs(UnmanagedType.U1)] internal static extern bool HidD_GetPreparsedData(SafeFileHandle h, out IntPtr data);
     [DllImport("hid.dll")] [return: MarshalAs(UnmanagedType.U1)] internal static extern bool HidD_FreePreparsedData(IntPtr data);
     [DllImport("hid.dll")] internal static extern int HidP_GetCaps(IntPtr data, out Caps caps);
@@ -51,14 +54,28 @@ internal static class Native
 
 public static class HidDiscovery
 {
+    private static readonly Guid devicePropertyFormat = new("a45c254e-df1c-4efd-8020-67d146a850e0");
+    private static readonly Native.DevicePropertyKey deviceDescription = new(devicePropertyFormat, 2);
+    private static readonly Native.DevicePropertyKey deviceManufacturer = new(devicePropertyFormat, 13);
+    private static readonly Native.DevicePropertyKey friendlyName = new(devicePropertyFormat, 14);
+    private static readonly Native.DevicePropertyKey busDescription = new(new Guid("540b947e-8b40-45bc-a8a2-6a0b894cbda2"), 4);
+
     // The size probe must fail with ERROR_INSUFFICIENT_BUFFER and leave enough
     // space for cbSize and a terminated UTF-16 path. Hot-unplug can fail earlier.
     internal static bool IsValidDetailBuffer(int bytes, int error) =>
         error == 122 && bytes >= (IntPtr.Size == 8 ? 8 : 6) && bytes <= 128 * 1024 && bytes % 2 == 0;
 
+    internal static bool IsTargetReceiverInstance(string instance) =>
+        HasHardwareId(instance, @"HID\VID_260D&PID_1074") || HasHardwareId(instance, @"HID\VID_0C45&PID_FEFA");
+
+    private static bool HasHardwareId(string instance, string hardwareId) =>
+        instance.Length > hardwareId.Length && instance.StartsWith(hardwareId, StringComparison.OrdinalIgnoreCase) &&
+        instance[hardwareId.Length] is '&' or '\\';
+
     public static List<HidDevice> Enumerate()
     {
         var result = new List<HidDevice>();
+        var propertyBuffer = new byte[1024];
         Native.HidD_GetHidGuid(out var guid);
         var set = Native.SetupDiGetClassDevsW(ref guid, IntPtr.Zero, IntPtr.Zero, 0x12);
         if (set == new IntPtr(-1)) throw new Win32Exception(Marshal.GetLastWin32Error());
@@ -84,10 +101,23 @@ public static class HidDiscovery
                     if (string.IsNullOrWhiteSpace(path)) continue;
                     var id = new StringBuilder(512);
                     if (!Native.SetupDiGetDeviceInstanceIdW(set, ref info, id, id.Capacity, out _)) continue;
+                    var instance = id.ToString();
+                    // Filter against Windows' device list before opening an HID interface
+                    // or asking for its display properties.
+                    if (!IsTargetReceiverInstance(instance)) continue;
                     var parent = new StringBuilder(512);
-                    if (Native.CM_Get_Parent(out var parentDev, info.DevInst, 0) == 0)
+                    bool hasParent = Native.CM_Get_Parent(out var parentDev, info.DevInst, 0) == 0;
+                    if (hasParent)
                         Native.CM_Get_Device_IDW(parentDev, parent, parent.Capacity, 0);
-                    result.Add(Inspect(path, id.ToString(), parent.Length > 0 ? parent.ToString() : id.ToString()));
+
+                    // Read display labels from PnP. Live HID string requests can block
+                    // the entire scan on an unrelated USB device.
+                    var product = ReadDeviceString(info.DevInst, busDescription, propertyBuffer) ??
+                        (hasParent ? ReadDeviceString(parentDev, busDescription, propertyBuffer) : null) ??
+                        ReadDeviceString(info.DevInst, friendlyName, propertyBuffer) ??
+                        ReadDeviceString(info.DevInst, deviceDescription, propertyBuffer) ?? "未命名 HID";
+                    var manufacturer = ReadDeviceString(info.DevInst, deviceManufacturer, propertyBuffer) ?? "";
+                    result.Add(Inspect(path, instance, parent.Length > 0 ? parent.ToString() : instance, product, manufacturer));
                 }
                 finally { Marshal.FreeHGlobal(detail); }
             }
@@ -95,19 +125,26 @@ public static class HidDiscovery
         finally { Native.SetupDiDestroyDeviceInfoList(set); }
         return result;
     }
-    private static HidDevice Inspect(string path, string instance, string key)
+    private static string? ReadDeviceString(uint dev, in Native.DevicePropertyKey key, byte[] buffer)
+    {
+        const uint devicePropertyTypeString = 0x12;
+        uint size = (uint)buffer.Length;
+        if (Native.CM_Get_DevNode_PropertyW(dev, in key, out var type, buffer, ref size, 0) != 0 ||
+            type != devicePropertyTypeString || size < 2 || size > buffer.Length || size % 2 != 0) return null;
+
+        var value = Encoding.Unicode.GetString(buffer, 0, (int)size).TrimEnd('\0');
+        return value.Length == 0 ? null : value;
+    }
+
+    private static HidDevice Inspect(string path, string instance, string key, string product, string manufacturer)
     {
         var attr = new Native.Attributes { Size = Marshal.SizeOf<Native.Attributes>() };
         var caps = new Native.Caps(); var values = new List<ValueUsage>();
-        string product = "未命名 HID", manufacturer = ""; string? error = null;
+        string? error = null;
         try
         {
             using var h = Native.Open(path, access: 0);
             Native.HidD_GetAttributes(h, ref attr);
-            var buf = new byte[256];
-            if (Native.HidD_GetProductString(h, buf, buf.Length)) product = Encoding.Unicode.GetString(buf).TrimEnd('\0');
-            Array.Clear(buf);
-            if (Native.HidD_GetManufacturerString(h, buf, buf.Length)) manufacturer = Encoding.Unicode.GetString(buf).TrimEnd('\0');
             if (!Native.HidD_GetPreparsedData(h, out var prep)) throw new Win32Exception(Marshal.GetLastWin32Error());
             try
             {

@@ -13,6 +13,8 @@ internal sealed class SettingsForm : Form
         LowThreshold = edited.LowThreshold != initial.LowThreshold ? edited.LowThreshold : latest.LowThreshold,
         HoverPanel = edited.HoverPanel != initial.HoverPanel ? edited.HoverPanel : latest.HoverPanel,
         PopupAutoDismiss = edited.PopupAutoDismiss != initial.PopupAutoDismiss ? edited.PopupAutoDismiss : latest.PopupAutoDismiss,
+        PopupAutoDismissMilliseconds = edited.PopupAutoDismissMilliseconds != initial.PopupAutoDismissMilliseconds
+            ? edited.PopupAutoDismissMilliseconds : latest.PopupAutoDismissMilliseconds,
         LowBatteryNotifications = edited.LowBatteryNotifications != initial.LowBatteryNotifications ? edited.LowBatteryNotifications : latest.LowBatteryNotifications,
         KeyboardOuterRing = edited.KeyboardOuterRing != initial.KeyboardOuterRing ? edited.KeyboardOuterRing : latest.KeyboardOuterRing,
         ColorTheme = edited.ColorTheme != initial.ColorTheme ? edited.ColorTheme : latest.ColorTheme,
@@ -32,7 +34,17 @@ internal sealed class SettingsForm : Form
         bool initialStartup = Storage.AutoStart;
         var startup = new CheckBox { Text = "登录 Windows 时自动启动", AutoSize = true, Checked = initialStartup };
         var hover = new CheckBox { Text = "悬停显示紧凑浮层", AutoSize = true, Checked = current.HoverPanel };
-        var autoDismiss = new CheckBox { Name = "PopupAutoDismiss", Text = "浮层显示 2 秒后自动收起", AutoSize = true, Checked = current.PopupAutoDismiss };
+        var autoDismiss = new CheckBox { Name = "PopupAutoDismiss", Text = "浮层自动收起", AutoSize = true, Anchor = AnchorStyles.Left, Checked = current.PopupAutoDismiss };
+        var popupDuration = new NumericUpDown
+        {
+            Name = "PopupAutoDismissSeconds", AccessibleName = "浮层自动收起时间（秒）", Width = 72,
+            DecimalPlaces = 1, Increment = 0.1m, Minimum = AppSettings.MinPopupAutoDismissMilliseconds / 1000m,
+            Maximum = AppSettings.MaxPopupAutoDismissMilliseconds / 1000m, Value = current.PopupAutoDismissMilliseconds / 1000m,
+            Anchor = AnchorStyles.Left, Enabled = autoDismiss.Checked
+        };
+        autoDismiss.CheckedChanged += (_, _) => popupDuration.Enabled = autoDismiss.Checked;
+        var popupOptions = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Anchor = AnchorStyles.Left };
+        popupOptions.Controls.AddRange([autoDismiss, popupDuration, new Label { Text = "秒", AutoSize = true, Anchor = AnchorStyles.Left }]);
         var notifications = new CheckBox { Name = "LowBatteryNotifications", Text = "低电量时提醒一次", AutoSize = true, Checked = current.LowBatteryNotifications };
         var ringOrder = new ComboBox { Name = "RingOrder", DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Fill };
         ringOrder.Items.AddRange(["外环 S75 · 内环 A950", "外环 A950 · 内环 S75"]);
@@ -48,8 +60,8 @@ internal sealed class SettingsForm : Form
             if (selected != null && !box.Items.Cast<ReceiverChoice>().Any(c => c.Key == selected)) box.Items.Add(new ReceiverChoice("已保存的接口（当前不在线）", selected));
             box.SelectedIndex = Math.Max(0, box.Items.Cast<ReceiverChoice>().ToList().FindIndex(c => c.Key == selected)); return box;
         }
-        var mouse = Receivers(devices.Where(d => d.Vid == 0x260d && d.UsagePage == 0xff02), current.MouseReceiver);
-        var keyboard = Receivers(devices.Where(d => d.Vid == 0x0c45 && d.UsagePage == 0xff60), current.KeyboardReceiver);
+        var mouse = Receivers(devices.Where(d => d.Vid == 0x260d && d.Pid == 0x1074 && d.UsagePage == 0xff02), current.MouseReceiver);
+        var keyboard = Receivers(devices.Where(d => d.Vid == 0x0c45 && d.Pid == 0xfefa && d.UsagePage == 0xff60), current.KeyboardReceiver);
         void Row(int index, string text, Control control)
         {
             table.RowStyles.Add(new RowStyle(SizeType.Absolute, 39));
@@ -59,7 +71,7 @@ internal sealed class SettingsForm : Form
         Row(4, "内外环设备", ringOrder);
         Row(5, "托盘配色", colors);
         table.Controls.Add(startup, 1, 6); table.Controls.Add(hover, 1, 7);
-        table.Controls.Add(autoDismiss, 1, 8); table.Controls.Add(notifications, 1, 9);
+        table.Controls.Add(popupOptions, 1, 8); table.Controls.Add(notifications, 1, 9);
         var hint = new Label { Text = "S75 在检测到自身按键后自动查询，闲置时暂停。\n“立即刷新”会主动查询，可能唤醒设备。", AutoSize = true, MaximumSize = new Size(510, 0), ForeColor = Color.DimGray };
         table.Controls.Add(hint, 0, 10); table.SetColumnSpan(hint, 2);
         var save = new Button { Text = "保存", AutoSize = true, Anchor = AnchorStyles.Right };
@@ -68,6 +80,7 @@ internal sealed class SettingsForm : Form
         {
             var edited = new AppSettings { PollSeconds = (int)poll.Value, LowThreshold = (int)low.Value, HoverPanel = hover.Checked, KeyboardOuterRing = ringOrder.SelectedIndex == 0,
                 ColorTheme = (TrayColorTheme)colors.SelectedIndex, LowBatteryNotifications = notifications.Checked, PopupAutoDismiss = autoDismiss.Checked,
+                PopupAutoDismissMilliseconds = decimal.ToInt32(Math.Round(popupDuration.Value, 1, MidpointRounding.AwayFromZero) * 1000m),
                 MouseReceiver = ((ReceiverChoice)mouse.SelectedItem!).Key, KeyboardReceiver = ((ReceiverChoice)keyboard.SelectedItem!).Key };
             try
             {

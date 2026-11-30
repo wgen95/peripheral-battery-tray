@@ -76,6 +76,11 @@ Check(provider.Calls == 1, "an active keyboard may be queried");
 Check(HidDiscovery.IsValidDetailBuffer(512, 122), "valid UTF-16 interface detail allocation accepted");
 foreach (var (bytes, error) in new[] { (0, 122), (-1, 122), (4, 122), (9, 122), (131074, 122), (512, 0), (512, 1167) })
     Check(!HidDiscovery.IsValidDetailBuffer(bytes, error), "invalid or disconnected interface size probe never reaches allocation");
+Check(HidDiscovery.IsTargetReceiverInstance(@"HID\VID_260D&PID_1074&MI_01&COL05\instance"), "A950 USB receiver collections are inspected");
+Check(HidDiscovery.IsTargetReceiverInstance(@"hid\vid_0c45&pid_fefa\instance"), "S75 USB receiver matches case-insensitively");
+foreach (var instance in new[] { @"HID\VID_35D8&PID_011D&MI_00\instance", @"HID\VID_260D&PID_1084\instance",
+    @"HID\VID_260D&PID_10740\instance", @"BTHENUM\VID_0C45&PID_FEFA\instance", @"HID\VID_0C45&PID_FEFA" })
+    Check(!HidDiscovery.IsTargetReceiverInstance(instance), "unrelated or incomplete IDs are skipped before HID inspection");
 Console.WriteLine($"PASS: {count} protocol and state assertions (synthetic fixtures; hardware is separate).");
 
 sealed class CountingProvider : IBatteryProvider
